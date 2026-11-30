@@ -28,4 +28,4 @@ Das Testprogramm hält die freigegebene Reihenfolge fest und beendet eine Übert
 
 ## Mainboard zone
 
-Channel 0 is the fixed onboard zone. It uses effect channel 0 and direct output 4 with the same RGB packet layout. The LED count comes from configuration offset 0x1B and must be between 1 and 16. Static updates use EC 35 00 00 00 FF, followed by EC 40 84 00 <count> <RGB triples>. AuraLite sends no flash commit. Static purple was visually confirmed on the integrated edge lighting. Existing ARGB profile channel IDs remain 1–4.
+Channel 0 is the fixed onboard zone. It uses effect channel 0 and direct output 4 with the same RGB packet layout. The LED count comes from configuration offset 0x1B and must be between 1 and 16. Static updates use EC 35 00 00 00 FF, followed by EC 40 84 00 <count> <RGB triples>. AuraLite sends no flash commit. Static purple, hardware color cycle and rainbow were visually confirmed on the integrated edge lighting. Existing ARGB profile channel IDs remain 1–4.

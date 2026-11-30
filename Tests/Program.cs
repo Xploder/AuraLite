@@ -59,3 +59,25 @@ Expect(!(standard with { Path = @"\\?\hid#vid_0b05&pid_19aff&mi_02#collection" }
 Expect(!(standard with { Usage = 1 }).Supported, "Wrong HID usage");
 Expect(!(standard with { AuraReport = false }).Supported, "Missing input or output report ID");
 Console.WriteLine("Protokolltests erfolgreich. Kein Hardwarezugriff.");
+
+var argb = new LightingProfile(1, 0, 240, 20, 10, 35, 30);
+var board = new LightingProfile(0, 1, 10, 20, 240, 12, 2);
+SavedProfile full = ProfileCatalog.Snapshot(info, [argb, board], 0);
+Expect(full.Zones.Count == 4 && full.Zones.Single(zone => zone.Channel == 1) == argb
+    && full.Zones.Single(zone => zone.Channel == 0) == board, "Snapshot contains all controllable zones");
+Expect(full.Zones.Single(zone => zone.Channel == 2).Brightness == 0, "Unconfigured output defaults off");
+var oldJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, LightingProfile> { ["Purple"] = argb });
+SavedProfile migrated = ProfileCatalog.Read(oldJson, [board])["Purple"];
+Expect(migrated.Zones.Contains(argb) && migrated.Zones.Contains(board), "Legacy profile preserves channel and recent other zones");
+var json = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, SavedProfile> { ["All zones"] = full });
+SavedProfile restored = ProfileCatalog.Read(json, [])["All zones"];
+Expect(restored.SelectedChannel == 0 && restored.Zones.SequenceEqual(full.Zones), "Full profile survives restart");
+Expect(restored.Zones.SelectMany(zone => Controller.Build(info, zone.Channel,
+    zone.ModeIndex == 1 ? LightingMode.ColorCycle : LightingMode.Static,
+    new Rgb(zone.Red, zone.Green, zone.Blue).Scale(zone.Brightness), zone.Count)).Count() == 8,
+    "All saved outputs generate their own reports");
+var duplicate = new SavedProfile([argb, argb]);
+Expect(ProfileCatalog.Read(System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, SavedProfile>
+    { ["bad"] = duplicate }), []).Count == 0, "Reject duplicate zone IDs");
+Expect(!ReferenceEquals(ProfileCatalog.Snapshot(info, [argb, board], 0).Zones, full.Zones), "Snapshots independent");
+Console.WriteLine("Multi-zone profile migration and roundtrip tests passed.");

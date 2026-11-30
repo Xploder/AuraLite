@@ -23,7 +23,7 @@ public sealed partial class MainWindow : Window
     private Phrase? statusMessage = Phrase.Ready;
     private string statusDetail = "";
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private readonly SortedDictionary<string, LightingProfile> profiles = new(StringComparer.CurrentCultureIgnoreCase);
+    private readonly SortedDictionary<string, SavedProfile> profiles = new(StringComparer.CurrentCultureIgnoreCase);
     private ControllerInfo? info;
     private string? devicePath;
     private readonly DispatcherQueueTimer applyTimer;
@@ -38,7 +38,9 @@ public sealed partial class MainWindow : Window
     private bool ready;
     private int preferredChannel = 1;
     private readonly List<int> zoneIds = [];
-    private LightingProfile? startupRetry;
+    private SavedProfile? startupRetry;
+    private readonly Dictionary<int, LightingProfile> zoneSettings = [];
+    private bool updatingZones;
 
     public MainWindow()
     {
@@ -99,13 +101,8 @@ public sealed partial class MainWindow : Window
             }
             if (File.Exists(ProfilePath))
             {
-                var stored = JsonSerializer.Deserialize(File.ReadAllText(ProfilePath),
-                    ProfileJsonContext.Default.DictionaryStringLightingProfile);
-                if (stored is not null)
-                    foreach (var item in stored)
-                        if (item.Value is { Channel: >= 0 and <= 9, Count: >= 1 and <= 120,
-                            Brightness: >= 0 and <= 100, ModeIndex: >= 0 and <= 2 })
-                            profiles[item.Key] = item.Value;
+                var stored = ProfileCatalog.Read(File.ReadAllText(ProfilePath), lighting.Channels ?? []);
+                foreach (var item in stored) profiles[item.Key] = item.Value;
             }
             RefreshProfiles();
         }
@@ -236,6 +233,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateChannels()
     {
+        updatingZones = true;
         zoneIds.Clear();
         Channels.Items.Clear();
         for (int channel = 1; channel <= (info?.ArgbChannels ?? 0); channel++)
@@ -249,12 +247,16 @@ public sealed partial class MainWindow : Window
             Channels.Items.Add(language[Phrase.Mainboard]);
         }
         Channels.SelectedIndex = zoneIds.IndexOf(preferredChannel);
+        updatingZones = false;
         UpdateEffectControls();
     }
 
     private void ZoneChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (Channels.SelectedIndex >= 0) preferredChannel = SelectedZone;
+        if (updatingZones || Channels.SelectedIndex < 0) return;
+        preferredChannel = SelectedZone;
+        if (zoneSettings.TryGetValue(preferredChannel, out LightingProfile? zone))
+            LoadEditor(zone);
         UpdateEffectControls();
     }
 
@@ -263,7 +265,7 @@ public sealed partial class MainWindow : Window
 
     private async void ScanClicked(object sender, RoutedEventArgs e) => await DetectAsync();
 
-    public async Task DetectAsync(bool restore = false, LightingProfile? startupProfile = null)
+    public async Task DetectAsync(bool restore = false, SavedProfile? startupProfile = null)
     {
         if (scanning || sending || pending.Count > 0) return;
         if (Channels.SelectedIndex >= 0) preferredChannel = SelectedZone;
@@ -277,6 +279,10 @@ public sealed partial class MainWindow : Window
             await using Controller controller = await Controller.OpenAsync();
             info = controller.Info;
             devicePath = controller.Device.Path;
+            var known = lighting.Controller == info ? lighting.Channels ?? [] : [];
+            foreach (LightingProfile zone in ProfileCatalog.Snapshot(info, known.Concat(zoneSettings.Values), preferredChannel).Zones)
+                zoneSettings[zone.Channel] = zone;
+            if (zoneSettings.TryGetValue(preferredChannel, out LightingProfile? editorZone)) LoadEditor(editorZone);
             ShowDetected();
         }
         catch (Exception error)
@@ -293,8 +299,7 @@ public sealed partial class MainWindow : Window
         if (!restore || closing || !lighting.Restore || info is not { } detected) return;
         if (startupProfile is not null)
         {
-            if (detected.CanControl(startupProfile.Channel)) Enqueue(startupProfile, automatic: true);
-            else SetStatus(Phrase.SendFailed, Phrase.MissingChannel, InfoBarSeverity.Error);
+            ApplyProfile(startupProfile, automatic: true);
         }
         else if (detected == lighting.Controller)
         {
@@ -312,7 +317,7 @@ public sealed partial class MainWindow : Window
 
     internal async Task DetectAtStartupAsync()
     {
-        LightingProfile? profile = LoadStartupProfile();
+        SavedProfile? profile = LoadStartupProfile();
         await DetectAsync(restore: true, startupProfile: profile);
         if (info is null)
         {
@@ -389,7 +394,9 @@ public sealed partial class MainWindow : Window
 
         if (!double.IsFinite(LedCount.Value) || LedCount.Value != Math.Truncate(LedCount.Value))
             return;
-        Enqueue(ReadEditor());
+        LightingProfile zone = ReadEditor();
+        zoneSettings[zone.Channel] = zone;
+        Enqueue(zone);
     }
 
     private void Enqueue(LightingProfile profile, bool automatic = false)
@@ -562,7 +569,11 @@ public sealed partial class MainWindow : Window
 
     private void SaveProfile(string name)
     {
-        var updated = new SortedDictionary<string, LightingProfile>(profiles, profiles.Comparer) { [name] = ReadEditor() };
+        if (info is null) throw new UiException(Phrase.Unavailable);
+        LightingProfile editor = ReadEditor();
+        zoneSettings[editor.Channel] = editor;
+        var snapshot = ProfileCatalog.Snapshot(info, zoneSettings.Values, SelectedZone);
+        var updated = new SortedDictionary<string, SavedProfile>(profiles, profiles.Comparer) { [name] = snapshot };
         SaveProfiles(updated);
         SetActiveProfile(name);
         SetStatus(Phrase.Saved, name, InfoBarSeverity.Success);
@@ -580,7 +591,7 @@ public sealed partial class MainWindow : Window
         try
         {
             if (Profiles.SelectedItem is not string name || !profiles.ContainsKey(name)) return;
-            var updated = new SortedDictionary<string, LightingProfile>(profiles, profiles.Comparer);
+            var updated = new SortedDictionary<string, SavedProfile>(profiles, profiles.Comparer);
             updated.Remove(name);
             SaveProfiles(updated);
             lighting = lighting with
@@ -595,9 +606,9 @@ public sealed partial class MainWindow : Window
         catch (Exception error) { ShowError(Phrase.Profiles, error); }
     }
 
-    private void SaveProfiles(SortedDictionary<string, LightingProfile> updated)
+    private void SaveProfiles(SortedDictionary<string, SavedProfile> updated)
     {
-        SaveText(ProfilePath, JsonSerializer.Serialize(updated, ProfileJsonContext.Default.SortedDictionaryStringLightingProfile));
+        SaveText(ProfilePath, JsonSerializer.Serialize(updated, ProfileJsonContext.Default.SortedDictionaryStringSavedProfile));
 
         profiles.Clear();
         foreach (var item in updated) profiles.Add(item.Key, item.Value);
@@ -640,15 +651,15 @@ public sealed partial class MainWindow : Window
     private bool SameProfile(string? first, string second) =>
         first is not null && profiles.Comparer.Compare(first, second) == 0;
 
-    private LightingProfile? LoadStartupProfile()
+    private SavedProfile? LoadStartupProfile()
     {
         string? name = CanonicalProfileName(lighting.StartupProfile) ?? CanonicalProfileName(lighting.ActiveProfile)
             ?? (profiles.Count == 1 ? profiles.Keys.First() : null);
-        if (name is null || !profiles.TryGetValue(name, out LightingProfile? profile)) return null;
+        if (name is null || !profiles.TryGetValue(name, out SavedProfile? profile)) return null;
         bool wasReady = ready;
         ready = false;
         Profiles.SelectedItem = name;
-        LoadEditor(profile);
+        LoadProfileEditor(profile);
         ready = wasReady;
         return profile;
     }
@@ -676,10 +687,29 @@ public sealed partial class MainWindow : Window
     private void ProfileSelected(object sender, SelectionChangedEventArgs e)
     {
         if (ProfileActions is not null) ProfileActions.IsEnabled = Profiles.SelectedItem is string;
-        if (!ready || Profiles.SelectedItem is not string name || !profiles.TryGetValue(name, out LightingProfile? profile)) return;
+        if (!ready || Profiles.SelectedItem is not string name || !profiles.TryGetValue(name, out SavedProfile? profile)) return;
         SetActiveProfile(name);
-        LoadEditor(profile);
-        QueueLighting();
+        LoadProfileEditor(profile);
+        ApplyProfile(profile);
+    }
+
+    private void LoadProfileEditor(SavedProfile profile)
+    {
+        zoneSettings.Clear();
+        foreach (LightingProfile zone in profile.Zones) zoneSettings[zone.Channel] = zone;
+        LightingProfile selected = profile.Zones.FirstOrDefault(zone => zone.Channel == profile.SelectedChannel)
+            ?? profile.Zones[0];
+        LoadEditor(selected);
+    }
+
+    private void ApplyProfile(SavedProfile profile, bool automatic = false)
+    {
+        if (info is null) return;
+        foreach (LightingProfile zone in ProfileCatalog.Snapshot(info, profile.Zones, profile.SelectedChannel).Zones)
+        {
+            zoneSettings[zone.Channel] = zone;
+            Enqueue(zone, automatic);
+        }
     }
 
     private void LoadEditor(LightingProfile profile)
@@ -741,8 +771,6 @@ public sealed partial class MainWindow : Window
         }
     }
 }
-
-public sealed record LightingProfile(int Channel, int ModeIndex, byte Red, byte Green, byte Blue, int Brightness, int Count);
 
 internal sealed record LightingSettings(bool Restore, ControllerInfo? Controller, List<LightingProfile>? Channels,
     string? ActiveProfile = null, string? StartupProfile = null);
