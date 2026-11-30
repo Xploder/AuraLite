@@ -27,6 +27,12 @@ config[31] = 2;
 ControllerInfo info = Controller.Parse(firmware, config);
 Expect(info is { Firmware: "AULA3-AR32-0207", ArgbChannels: 3, RgbChannels: 1, FixedLeds: 2 }, "Config offsets");
 
+byte[][] onboard = Controller.Build(info, 0, LightingMode.Static, new Rgb(16,32,48), 120).ToArray();
+Expect(onboard.Length == 2 && Report(onboard[0], "EC35000000FF") &&
+    Report(onboard[1], "EC40840002102030102030"), "Mainboard fixed count and direct channel four");
+Expect(Report(Controller.Build(info, 0, LightingMode.ColorCycle, default, 0).Single(), "EC3500000004"), "Mainboard effect");
+Reject<ArgumentException>(() => Controller.Build(info with { FixedLeds = 0 }, 0, LightingMode.Static, default, 1).ToArray(), "Missing mainboard zone");
+Reject<ArgumentException>(() => Controller.Build(info with { FixedLeds = 17 }, 0, LightingMode.Static, default, 1).ToArray(), "Unexpected fixed count");
 Rgb color = Rgb.Parse("204060").Scale(50);
 byte[][] one = Controller.Build(info, 3, LightingMode.Static, color, 1).ToArray();
 Expect(one.Length == 2 && Report(one[0], "EC35030000FF") && Report(one[1], "EC40820001102030"), "One LED");

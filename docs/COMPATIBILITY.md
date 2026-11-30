@@ -37,4 +37,4 @@ pnputil /enum-devices /connected /deviceid 'HID\VID_0B05&UP:FF72_U:00A1' /device
 
 AuraLite requires report ID `EC` in both directions, 65-byte input and output reports, and a valid firmware and configuration response. The Windows HID descriptor identifies the collection independently of its USB interface number. Multiple matching collections are treated as ambiguous. The developer probe's `list` command enumerates known related HID devices without sending Aura commands.
 
-AuraLite controls ARGB channels exposed by the supported USB controller. Aura-branded GPUs, memory, laptops, standalone controllers, SMBus lighting and fixed RGB zones are outside this driver. Firmware effects may differ even between boards with the same USB ID.
+AuraLite controls ARGB channels exposed by the supported USB controller. Aura-branded GPUs, memory, laptops, standalone controllers, SMBus lighting are outside this driver. Fixed onboard lighting is exposed when the controller reports 1–16 LEDs. This fixed zone may also include 12 V RGB header positions on boards that have them. Firmware effects may differ even between boards with the same USB ID.

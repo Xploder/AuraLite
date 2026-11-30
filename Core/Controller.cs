@@ -27,7 +27,7 @@ public readonly record struct Rgb(byte Red, byte Green, byte Blue)
 public sealed record ControllerInfo(string Firmware, int ArgbChannels, int RgbChannels, int FixedLeds,
     string ConfigHex)
 {
-    public bool CanControl(int channel) => channel >= 1 && channel <= ArgbChannels && channel <= 4 && FixedLeds > 0;
+    public bool CanControl(int channel) => channel == 0 ? FixedLeds is > 0 and <= 16 : channel >= 1 && channel <= ArgbChannels && channel <= 4 && FixedLeds > 0;
 }
 
 public sealed class Controller : IAsyncDisposable
@@ -111,6 +111,7 @@ public sealed class Controller : IAsyncDisposable
             throw new ArgumentException("Für diesen ARGB-Kanal ist die Effekt-ID nicht eindeutig belegt.");
         if (!Enum.IsDefined(mode))
             throw new ArgumentException("Unbekannter Lichtmodus.");
+        if (channel == 0) count = info.FixedLeds;
         if (mode == LightingMode.Static && count is < 1 or > 120)
             throw new ArgumentOutOfRangeException(nameof(count), "Erlaubt sind 1 bis 120 LEDs.");
 
@@ -125,7 +126,7 @@ public sealed class Controller : IAsyncDisposable
         {
             int length = Math.Min(20, count - offset);
             var paint = Frame(0x40);
-            paint[2] = (byte)(channel - 1);
+            paint[2] = channel == 0 ? (byte)4 : (byte)(channel - 1);
             if (offset + length == count) paint[2] |= 0x80;
             paint[3] = (byte)offset;
             paint[4] = (byte)length;

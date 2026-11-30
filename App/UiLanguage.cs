@@ -8,7 +8,7 @@ internal enum Phrase
     Mode, Static, Cycle, Rainbow, Brightness, LedCount, Profiles, ProfileName, Save, Delete, Load,
     Autostart, Language, WindowsDefault, Settings,
     SendFailed, ConfigChanged, MissingChannel, InvalidCount, MissingName,
-    Saved, Deleted, MissingPath, ErrorDetails, TrayOpen, TrayExit, RestoreLighting, LightingUpdated, StartupProfile, LastProfile, NewProfile, Cancel, UpdateProfile, ProfileActions, DuplicateProfile, ReadOnly
+    Saved, Deleted, MissingPath, ErrorDetails, TrayOpen, TrayExit, RestoreLighting, LightingUpdated, StartupProfile, LastProfile, NewProfile, Cancel, UpdateProfile, ProfileActions, DuplicateProfile, ReadOnly, Mainboard
 }
 
 internal sealed class UiLanguage
@@ -25,7 +25,7 @@ internal sealed class UiLanguage
         ["Controller detected", "Controller erkannt", "Controlador detectado", "Contrôleur détecté", "Controlador detetado"],
         ["Controller unavailable", "Controller nicht verfügbar", "Controlador no disponible", "Contrôleur indisponible", "Controlador indisponível"],
         ["Lighting", "Beleuchtung", "Iluminación", "Éclairage", "Iluminação"],
-        ["ARGB channel", "ARGB-Kanal", "Canal ARGB", "Canal ARGB", "Canal ARGB"],
+        ["Lighting zone", "Beleuchtungszone", "Zona de iluminación", "Zone lumineuse", "Zona de iluminação"],
         ["Select a channel", "Kanal auswählen", "Seleccionar canal", "Sélectionner un canal", "Selecionar canal"],
         ["Effect", "Effekt", "Efecto", "Effet", "Efeito"],
         ["Static", "Statisch", "Estático", "Fixe", "Estático"],
@@ -62,7 +62,8 @@ internal sealed class UiLanguage
         ["Update selected profile", "Ausgewähltes Profil aktualisieren", "Actualizar perfil seleccionado", "Mettre à jour le profil sélectionné", "Atualizar perfil selecionado"],
         ["Profile actions", "Profilaktionen", "Acciones de perfil", "Actions du profil", "Ações do perfil"],
         ["A profile with that name already exists.", "Ein Profil mit diesem Namen gibt es bereits.", "Ya existe un perfil con ese nombre.", "Un profil porte déjà ce nom.", "Já existe um perfil com esse nome."],
-        ["Controller detected · lighting unavailable", "Controller erkannt · Lichtsteuerung nicht verfügbar", "Controlador detectado · iluminación no disponible", "Contrôleur détecté · éclairage indisponible", "Controlador detetado · iluminação indisponível"]
+        ["Controller detected · lighting unavailable", "Controller erkannt · Lichtsteuerung nicht verfügbar", "Controlador detectado · iluminación no disponible", "Contrôleur détecté · éclairage indisponible", "Controlador detetado · iluminação indisponível"],
+        ["Mainboard lighting", "Mainboard-Beleuchtung", "Iluminación de la placa base", "Éclairage de la carte mère", "Iluminação da placa-mãe"]
     ];
 
     private readonly int column;

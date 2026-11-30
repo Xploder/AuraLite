@@ -24,3 +24,8 @@ Alle Frames haben 65 Byte einschließlich der Report-ID. Unbelegte Bytes sind nu
 Die als RGB-Zahl angezeigte Diagnose folgt dem Feld aus liquidctl. frugalRGB benutzt für feste RGB-Header zusätzlich ein eigenes Feld. AuraLite adressiert nur ARGB-Header. Die LED-Anzahl wird aus Nutzereingaben übernommen, da die Referenzen die Config-Werte dafür unterschiedlich interpretieren.
 
 Das Testprogramm hält die freigegebene Reihenfolge fest und beendet eine Übertragung beim ersten Fehler. Die Entwickler-Probe zeigt zustandsändernde Reports zur Freigabe an. Die WinUI-App überträgt dieselben validierten Paketformen nach Benutzereingaben direkt und bündelt schnelle Änderungen. `EC 52` (Kompatibilitätsumschaltung), `EC 3F 55` (Commit mit möglicher nichtflüchtiger Speicherung), Shutdown-Payloads und Treiberwechsel gehören nicht zum Testablauf. Das Verhalten der Tests ohne diese Befehle ist firmwareabhängig.
+
+
+## Mainboard zone
+
+Channel 0 is the fixed onboard zone. It uses effect channel 0 and direct output 4 with the same RGB packet layout. The LED count comes from configuration offset 0x1B and must be between 1 and 16. Static updates use EC 35 00 00 00 FF, followed by EC 40 84 00 <count> <RGB triples>. AuraLite sends no flash commit. Static purple was visually confirmed on the integrated edge lighting. Existing ARGB profile channel IDs remain 1–4.

@@ -53,7 +53,7 @@
                                      IsColorPreviewVisible="True" HorizontalAlignment="Left" />
                         <StackPanel x:Name="LightingControls" Grid.Column="1" Spacing="10">
                             <TextBlock x:Name="LightingHeading" FontSize="21" FontWeight="SemiBold" />
-                            <ComboBox x:Name="Channels" HorizontalAlignment="Stretch" />
+                            <ComboBox x:Name="Channels" SelectionChanged="ZoneChanged" HorizontalAlignment="Stretch" />
                             <ComboBox x:Name="Mode" SelectionChanged="ModeChanged" HorizontalAlignment="Stretch" />
                             <Slider x:Name="Brightness" ValueChanged="BrightnessChanged" Minimum="0" Maximum="100" Value="30" StepFrequency="1" />
                             <NumberBox x:Name="LedCount" ValueChanged="LedCountChanged" Minimum="1" Maximum="120" Value="1" SpinButtonPlacementMode="Compact" />

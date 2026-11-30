@@ -37,6 +37,7 @@ public sealed partial class MainWindow : Window
     private bool quitting;
     private bool ready;
     private int preferredChannel = 1;
+    private readonly List<int> zoneIds = [];
     private LightingProfile? startupRetry;
 
     public MainWindow()
@@ -102,7 +103,7 @@ public sealed partial class MainWindow : Window
                     ProfileJsonContext.Default.DictionaryStringLightingProfile);
                 if (stored is not null)
                     foreach (var item in stored)
-                        if (item.Value is { Channel: >= 1 and <= 9, Count: >= 1 and <= 120,
+                        if (item.Value is { Channel: >= 0 and <= 9, Count: >= 1 and <= 120,
                             Brightness: >= 0 and <= 100, ModeIndex: >= 0 and <= 2 })
                             profiles[item.Key] = item.Value;
             }
@@ -168,6 +169,7 @@ public sealed partial class MainWindow : Window
         foreach (string name in UiLanguage.NativeNames)
             LanguagePicker.Items.Add(name.Length == 0 ? language[Phrase.WindowsDefault] : name);
         LanguagePicker.SelectedIndex = Array.IndexOf(UiLanguage.Codes, languageChoice);
+        UpdateChannels();
         ready = wasReady;
         RefreshStatus();
     }
@@ -229,12 +231,31 @@ public sealed partial class MainWindow : Window
         public Phrase Phrase { get; } = phrase;
     }
 
+    private int SelectedZone => Channels.SelectedIndex >= 0 && Channels.SelectedIndex < zoneIds.Count
+        ? zoneIds[Channels.SelectedIndex] : preferredChannel;
+
     private void UpdateChannels()
     {
+        zoneIds.Clear();
         Channels.Items.Clear();
         for (int channel = 1; channel <= (info?.ArgbChannels ?? 0); channel++)
+        {
+            zoneIds.Add(channel);
             Channels.Items.Add($"ARGB {channel}");
-        Channels.SelectedIndex = preferredChannel <= Channels.Items.Count ? preferredChannel - 1 : -1;
+        }
+        if (info?.CanControl(0) == true)
+        {
+            zoneIds.Add(0);
+            Channels.Items.Add(language[Phrase.Mainboard]);
+        }
+        Channels.SelectedIndex = zoneIds.IndexOf(preferredChannel);
+        UpdateEffectControls();
+    }
+
+    private void ZoneChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Channels.SelectedIndex >= 0) preferredChannel = SelectedZone;
+        UpdateEffectControls();
     }
 
     private void UpdateScanButton() =>
@@ -245,7 +266,7 @@ public sealed partial class MainWindow : Window
     public async Task DetectAsync(bool restore = false, LightingProfile? startupProfile = null)
     {
         if (scanning || sending || pending.Count > 0) return;
-        if (Channels.SelectedIndex >= 0) preferredChannel = Channels.SelectedIndex + 1;
+        if (Channels.SelectedIndex >= 0) preferredChannel = SelectedZone;
         info = null;
         applied.Clear();
         scanning = true;
@@ -350,7 +371,7 @@ public sealed partial class MainWindow : Window
     {
         if (info is { } detected)
         {
-            bool canControl = detected.CanControl(1);
+            bool canControl = detected.CanControl(1) || detected.CanControl(0);
             SetStatus(canControl ? Phrase.Detected : Phrase.ReadOnly, FormatStatus(detected),
                 canControl ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
         }
@@ -362,7 +383,7 @@ public sealed partial class MainWindow : Window
     private void QueueLighting()
     {
         if (!ready || closing || scanning) return;
-        int channel = Channels.SelectedIndex + 1;
+        int channel = SelectedZone;
         if (info?.CanControl(channel) != true || Mode.SelectedIndex < 0)
             return;
 
@@ -472,7 +493,9 @@ public sealed partial class MainWindow : Window
     {
         if (LedCount is null || Brightness is null || Picker is null) return;
         bool staticMode = Mode.SelectedIndex == 0;
-        LedCount.IsEnabled = Brightness.IsEnabled = Picker.IsEnabled = staticMode;
+        Brightness.IsEnabled = Picker.IsEnabled = staticMode;
+        LedCount.IsEnabled = staticMode && SelectedZone != 0;
+        LedCount.Visibility = SelectedZone == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private LightingProfile ReadEditor()
@@ -481,10 +504,10 @@ public sealed partial class MainWindow : Window
             throw new UiException(Phrase.MissingChannel);
         if (!double.IsFinite(LedCount.Value) || LedCount.Value != Math.Truncate(LedCount.Value))
             throw new UiException(Phrase.InvalidCount);
-        int channel = Channels.SelectedIndex >= 0 ? Channels.SelectedIndex + 1 : preferredChannel;
+        int channel = SelectedZone;
         var color = Picker.Color;
         return new LightingProfile(channel, Mode.SelectedIndex, color.R, color.G, color.B,
-            (int)Brightness.Value, (int)LedCount.Value);
+            (int)Brightness.Value, channel == 0 ? info?.FixedLeds ?? 1 : (int)LedCount.Value);
     }
 
     private void NewProfileClicked(object sender, RoutedEventArgs e)

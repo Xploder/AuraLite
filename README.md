@@ -15,7 +15,7 @@ A native Windows 11 ARGB controller for compatible ASUS Aura USB motherboards.
 ## Features
 
 - Native WinUI 3 window with a Mica backdrop, custom title bar, and per-monitor DPI awareness.
-- ARGB channel selection, static color and brightness, and firmware-driven color cycle and rainbow modes.
+- ARGB and onboard mainboard lighting zone selection, static color and brightness, and firmware-driven color cycle and rainbow modes.
 - Local profiles, optional launch at Windows sign-in, and a notification-area icon.
 - Automatic controller detection at launch and live updates for color, effect, brightness, and LED count.
 - English, German, Spanish, French, and Portuguese. AuraLite follows the Windows display language by default. The language menu changes the interface immediately and remembers your choice.
@@ -25,11 +25,13 @@ A native Windows 11 ARGB controller for compatible ASUS Aura USB motherboards.
 
 1. Download and run **AuraLite.exe** on Windows 11 x64. The single executable includes the .NET and Windows App SDK runtimes and can be renamed.
 2. AuraLite detects the controller automatically. Use **Detect controller** at the bottom to retry.
-3. Select an ARGB channel, then adjust the color, effect, brightness, or LED count. AuraLite applies the changes as you edit. A burst of slider or picker input is grouped into one hardware update per affected channel. Firmware effects use the controller's own brightness.
+3. Select an ARGB channel or **Mainboard lighting**, then adjust the color, effect, brightness, or LED count. AuraLite applies the changes as you edit. A burst of slider or picker input is grouped into one hardware update per affected channel. Firmware effects use the controller's own brightness.
 
 Minimizing or closing the window keeps AuraLite running in the Windows notification area. Click the AuraLite icon to reopen it, or right-click it and choose **Quit** to exit.
 
 Choose **New** to name and save the current settings. To update or delete the selected profile, open the profile actions menu. Profiles are stored in `%LOCALAPPDATA%\AuraLite\profiles.json`. Selecting a profile applies its channel, LED count, color, and effect when the controller is available. By default, the last selected profile loads into the editor at launch. Use **Startup profile** to choose a fixed profile instead. The **Restore lighting at launch and after sleep** checkbox is off by default. When enabled, AuraLite applies the startup profile after detecting the controller. After sleep, it restores the last lighting it successfully sent to the matching controller. For wake events, leave AuraLite running or minimized. To reapply after a Windows restart without opening the app manually, also enable **Start AuraLite in the tray at Windows sign-in**. Windows sign-in starts AuraLite in the notification area. Existing sign-in entries for the same executable are updated the next time you launch the new version. If you move the executable, toggle the setting off and on to register its new location. The controller on the tested board falls back to its rainbow effect across sleep or reboot, so this is a software restore.
+
+The **Mainboard lighting** zone appears when the controller reports a supported fixed LED count. AuraLite detects the onboard LED count automatically. Static color and brightness were confirmed on the integrated edge lighting with firmware `AULA3-AR32-0309`. Firmware effects on this zone still need visual verification. Profiles store this zone independently of the ARGB headers.
 
 ## Hardware compatibility
 
