@@ -133,6 +133,11 @@ public sealed partial class MainWindow : Window
         resumeTimer.IsRepeating = false;
         resumeTimer.Tick += async (_, _) => await ResumeAsync();
         ExtendsContentIntoTitleBar = true;
+        if (typeof(MainWindow).Assembly.GetName().Version is { } version)
+        {
+            Title = $"AuraLite v{version.ToString(3)}";
+            WindowTitleBar.Subtitle = $"v{version.ToString(3)}";
+        }
         SetTitleBar(WindowTitleBar);
         string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AuraLite.ico");
         AppWindow.SetIcon(iconPath);
