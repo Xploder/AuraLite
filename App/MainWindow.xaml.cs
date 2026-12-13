@@ -41,6 +41,86 @@ public sealed partial class MainWindow : Window
     private SavedProfile? startupRetry;
     private readonly Dictionary<int, LightingProfile> zoneSettings = [];
     private bool updatingZones;
+    private readonly Dictionary<string, SavedProfile> drafts = new(StringComparer.CurrentCultureIgnoreCase);
+    private sealed record DeletedProfile(string Name, SavedProfile Profile, bool WasStartup);
+    private DeletedProfile? deleted;
+    private int changedZones;
+    private string? editorName;
+
+    private void RefreshProfileState()
+    {
+        var name = Profiles.SelectedItem as string;
+        SavedProfile? saved = name is null ? null : profiles.GetValueOrDefault(name);
+        bool available = saved is not null && info is not null && (info.CanControl(0) || info.CanControl(1));
+        changedZones = available ? ProfileCatalog.ChangedZones(info!, saved!, zoneSettings.Values) : 0;
+        bool dirty = changedZones > 0;
+        bool hasDraft = name is not null && drafts.ContainsKey(name);
+        bool loadedOnly = available && !sending && pending.Count == 0 &&
+            ProfileCatalog.Snapshot(info!, saved!.Zones, SelectedZone).Zones.Any(z =>
+                !applied.TryGetValue(z.Channel, out var value) || value != ToChange(z));
+        ChangesRow.Visibility = available && (dirty || loadedOnly || hasDraft) ? Visibility.Visible : Visibility.Collapsed;
+        ChangesText.Text = dirty ? string.Format(language[Phrase.Changed], changedZones)
+            : hasDraft ? language[Phrase.DraftReady] : language[Phrase.Loaded];
+        ChangeAction.Content = language[dirty ? Phrase.Save : hasDraft ? Phrase.ResumeDraft : Phrase.ApplyAll];
+        ChangeAction.IsEnabled = dirty || (!sending && pending.Count == 0);
+        ProfileActions.IsEnabled = saved is not null;
+        ReapplyItem.Text = language[dirty ? Phrase.Reset : Phrase.Reapply];
+        ReapplyItem.IsEnabled = available;
+        DraftItem.Text = language[Phrase.Draft];
+        DraftItem.Visibility = hasDraft && !dirty ? Visibility.Visible : Visibility.Collapsed;
+        DraftItem.IsEnabled = available;
+        UpdateProfileItem.IsEnabled = available;
+        UndoRow.Visibility = deleted is null ? Visibility.Collapsed : Visibility.Visible;
+        UndoText.Text = deleted is null ? "" : $"{language[Phrase.Deleted]} · {deleted.Name}";
+        UndoButton.Content = language[Phrase.Undo];
+    }
+
+    private void ChangeClicked(object sender, RoutedEventArgs e)
+    {
+        if (changedZones > 0) UpdateProfileClicked(sender, e);
+        else if (Profiles.SelectedItem is string name && drafts.ContainsKey(name)) DraftClicked(sender, e);
+        else ReapplyClicked(sender, e);
+    }
+
+    private void ReapplyClicked(object sender, RoutedEventArgs e)
+    {
+        if (info is null || Profiles.SelectedItem is not string name) return;
+        if (changedZones > 0) drafts.Remove(name);
+        LoadProfileEditor(profiles[name]);
+        ApplyProfile(profiles[name], force: true);
+        RefreshProfileState();
+    }
+
+    private void DraftClicked(object sender, RoutedEventArgs e)
+    {
+        if (info is null || Profiles.SelectedItem is not string name || !drafts.Remove(name, out var draft)) return;
+        LoadProfileEditor(draft);
+        ApplyProfile(draft);
+        RefreshProfileState();
+    }
+
+    private void UndoClicked(object sender, RoutedEventArgs e)
+    {
+        if (deleted is not { } entry) return;
+        try
+        {
+            var updated = new SortedDictionary<string, SavedProfile>(profiles, profiles.Comparer);
+            updated.Add(entry.Name, entry.Profile);
+            SaveProfiles(updated);
+            deleted = null;
+            if (entry.WasStartup && lighting.StartupProfile is null)
+                lighting = lighting with { StartupProfile = entry.Name };
+            if (lighting.ActiveProfile is null)
+            {
+                editorName = entry.Name;
+                lighting = lighting with { ActiveProfile = entry.Name };
+            }
+            RefreshProfiles();
+            SaveLighting();
+            SetStatus(Phrase.Restored, entry.Name, InfoBarSeverity.Success);
+        }
+        catch (Exception error) { ShowError(Phrase.Profiles, error); }
+    }
 
     public MainWindow()
     {
@@ -84,7 +164,7 @@ public sealed partial class MainWindow : Window
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         AppWindow.Resize(new Windows.Graphics.SizeInt32(
             Math.Min((int)Math.Round(840 * scale), area.Width),
-            Math.Min((int)Math.Round(870 * scale), area.Height)));
+            Math.Min((int)Math.Round(936 * scale), area.Height)));
 
         try
         {
@@ -139,16 +219,20 @@ public sealed partial class MainWindow : Window
         language = new UiLanguage(languageChoice);
         LightingHeading.Text = language[Phrase.Lighting];
         ScanButton.Content = language[Phrase.Detect];
+        RetryButton.Content = language[Phrase.Retry];
+        if (nameIssue is Phrase issue) NameError.Text = language[issue];
         Channels.Header = language[Phrase.Channel];
         Channels.PlaceholderText = language[Phrase.ChooseChannel];
         Mode.Header = language[Phrase.Mode];
         int selectedMode = Math.Max(0, Mode.SelectedIndex);
         Mode.ItemsSource = new[] { language[Phrase.Static], language[Phrase.Cycle], language[Phrase.Rainbow] };
         Mode.SelectedIndex = selectedMode;
-        Brightness.Header = language[Phrase.Brightness];
+        CountHint.Text = language[Phrase.CountHint];
+        UpdateHints();
         LedCount.Header = language[Phrase.LedCount];
         ProfilesHeading.Text = language[Phrase.Profiles];
         ProfileName.PlaceholderText = language[Phrase.ProfileName];
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ProfileName, language[Phrase.ProfileName]);
         NewProfileButton.Content = language[Phrase.NewProfile];
         SaveProfileButton.Content = language[Phrase.Save];
         CancelProfileButton.Content = language[Phrase.Cancel];
@@ -169,6 +253,7 @@ public sealed partial class MainWindow : Window
         UpdateChannels();
         ready = wasReady;
         RefreshStatus();
+        RefreshProfileState();
     }
 
     private void LanguageChanged(object sender, SelectionChangedEventArgs args)
@@ -209,7 +294,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         statusTitle = title;
-        statusMessage = Phrase.ErrorDetails;
+        statusMessage = title is Phrase.SendFailed or Phrase.Unavailable ? Phrase.Connection : Phrase.ErrorDetails;
         statusDetail = error.Message;
         Status.Severity = InfoBarSeverity.Error;
         RefreshStatus();
@@ -217,11 +302,19 @@ public sealed partial class MainWindow : Window
 
     private void RefreshStatus()
     {
+        bool retry = Status.Severity == InfoBarSeverity.Error && statusTitle is Phrase.Unavailable or Phrase.SendFailed;
+        RetryButton.Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
         Status.Title = language[statusTitle];
         Status.Message = statusMessage is Phrase message
             ? string.Join(" · ", new[] { language[message], statusDetail }.Where(text => text.Length > 0))
             : statusDetail;
+        if (statusTitle == Phrase.LightingUpdated)
+            Status.Message = updatedChannels.Length == 1
+                ? updatedChannels[0] == 0 ? language[Phrase.Mainboard] : $"ARGB {updatedChannels[0]}"
+                : string.Format(language[Phrase.Zones], updatedChannels.Length);
     }
+
+    private int[] updatedChannels = [];
 
     private sealed class UiException(Phrase phrase) : Exception
     {
@@ -260,8 +353,11 @@ public sealed partial class MainWindow : Window
         UpdateEffectControls();
     }
 
-    private void UpdateScanButton() =>
-        ScanButton.IsEnabled = !scanning && !sending && pending.Count == 0;
+    private void UpdateScanButton()
+    {
+        RetryButton.IsEnabled = ScanButton.IsEnabled = !scanning && !sending && pending.Count == 0;
+        RefreshProfileState();
+    }
 
     private async void ScanClicked(object sender, RoutedEventArgs e) => await DetectAsync();
 
@@ -280,8 +376,11 @@ public sealed partial class MainWindow : Window
             info = controller.Info;
             devicePath = controller.Device.Path;
             var known = lighting.Controller == info ? lighting.Channels ?? [] : [];
-            foreach (LightingProfile zone in ProfileCatalog.Snapshot(info, known.Concat(zoneSettings.Values), preferredChannel).Zones)
-                zoneSettings[zone.Channel] = zone;
+            if (info.CanControl(0) || info.CanControl(1))
+            {
+                foreach (LightingProfile zone in ProfileCatalog.Snapshot(info, known.Concat(zoneSettings.Values), preferredChannel).Zones)
+                    zoneSettings[zone.Channel] = zone;
+            }
             if (zoneSettings.TryGetValue(preferredChannel, out LightingProfile? editorZone)) LoadEditor(editorZone);
             ShowDetected();
         }
@@ -309,6 +408,7 @@ public sealed partial class MainWindow : Window
                 .ToArray();
             if (saved.Length > 0)
             {
+                foreach (var zone in saved) zoneSettings[zone.Channel] = zone;
                 LoadEditor(saved[^1]);
                 foreach (LightingProfile profile in saved) Enqueue(profile, automatic: true);
             }
@@ -358,6 +458,7 @@ public sealed partial class MainWindow : Window
     {
         if (!ready) return;
         lighting = lighting with { Restore = RestoreLighting.IsChecked == true };
+        UpdateHints();
         if (!lighting.Restore)
         {
             startupRetry = null;
@@ -387,6 +488,7 @@ public sealed partial class MainWindow : Window
 
     private void QueueLighting()
     {
+        if (ready) UpdateHints();
         if (!ready || closing || scanning) return;
         int channel = SelectedZone;
         if (info?.CanControl(channel) != true || Mode.SelectedIndex < 0)
@@ -399,9 +501,9 @@ public sealed partial class MainWindow : Window
         Enqueue(zone);
     }
 
-    private void Enqueue(LightingProfile profile, bool automatic = false)
+    private void Enqueue(LightingProfile profile, bool automatic = false, bool force = false)
     {
-        pending[profile.Channel] = new PendingLighting(profile, automatic, ++sequence);
+        pending[profile.Channel] = new PendingLighting(profile, automatic, ++sequence, force);
         applyTimer.Stop();
         applyTimer.Start();
         UpdateScanButton();
@@ -424,6 +526,7 @@ public sealed partial class MainWindow : Window
             if (controller.Info != target || !StringComparer.OrdinalIgnoreCase.Equals(controller.Device.Path, devicePath))
                 throw new UiException(Phrase.ConfigChanged);
 
+            var completed = new List<int>();
             foreach (PendingLighting item in changes)
             {
                 if (closing) break;
@@ -431,15 +534,19 @@ public sealed partial class MainWindow : Window
                 LightingProfile profile = item.Profile;
                 LightingChange change = ToChange(profile);
                 int channel = profile.Channel;
-                if (!applied.TryGetValue(channel, out LightingChange current) || current != change)
+                if (item.Force || !applied.TryGetValue(channel, out LightingChange current) || current != change)
                 {
                     await controller.ApplyAsync(channel, change.Mode, change.Color, change.Count);
                     applied[channel] = change;
                 }
+                completed.Add(channel);
                 settingsChanged |= RememberLighting(target, profile);
             }
-            if (!closing)
-                SetStatus(Phrase.LightingUpdated, FormatStatus(target), InfoBarSeverity.Success);
+            if (!closing && completed.Count > 0)
+            {
+                updatedChannels = completed.ToArray();
+                SetStatus(Phrase.LightingUpdated, "", InfoBarSeverity.Success);
+            }
         }
         catch (Exception error)
         {
@@ -478,7 +585,7 @@ public sealed partial class MainWindow : Window
             new Rgb(profile.Red, profile.Green, profile.Blue).Scale(profile.Brightness), profile.Count)
     };
 
-    private readonly record struct PendingLighting(LightingProfile Profile, bool Automatic, long Sequence);
+    private readonly record struct PendingLighting(LightingProfile Profile, bool Automatic, long Sequence, bool Force);
 
     private readonly record struct LightingChange(LightingMode Mode, Rgb Color, int Count);
 
@@ -503,6 +610,16 @@ public sealed partial class MainWindow : Window
         Brightness.IsEnabled = Picker.IsEnabled = staticMode;
         LedCount.IsEnabled = staticMode && SelectedZone != 0;
         LedCount.Visibility = SelectedZone == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (ready) UpdateHints();
+    }
+
+    private void UpdateHints()
+    {
+        bool direct = Mode.SelectedIndex == 0;
+        Brightness.Header = language[direct && Brightness.Value == 0 ? Phrase.Off : Phrase.Brightness];
+        CountHint.Visibility = direct && SelectedZone > 0 && LedCount.Value == 1
+            ? Visibility.Visible : Visibility.Collapsed;
+        StartupHint.Text = language[lighting.Restore ? Phrase.RestoreHint : Phrase.StartHint];
     }
 
     private LightingProfile ReadEditor()
@@ -526,6 +643,14 @@ public sealed partial class MainWindow : Window
 
     private void CancelProfileClicked(object sender, RoutedEventArgs e) => CloseProfileForm();
 
+    private Phrase? nameIssue;
+
+    private void ProfileNameChanged(object sender, TextChangedEventArgs e)
+    {
+        nameIssue = null;
+        if (NameError is not null) NameError.Visibility = Visibility.Collapsed;
+    }
+
     private void ProfileNameKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
         if (e.Key == Windows.System.VirtualKey.Enter)
@@ -543,6 +668,8 @@ public sealed partial class MainWindow : Window
     private void CloseProfileForm()
     {
         NewProfileForm.Visibility = Visibility.Collapsed;
+        nameIssue = null;
+        NameError.Visibility = Visibility.Collapsed;
         ProfileName.Text = "";
         NewProfileButton.IsEnabled = true;
         NewProfileButton.Focus(FocusState.Programmatic);
@@ -560,6 +687,14 @@ public sealed partial class MainWindow : Window
             SaveProfile(name);
             CloseProfileForm();
         }
+        catch (UiException error) when (error.Phrase is Phrase.MissingName or Phrase.DuplicateProfile)
+        {
+            nameIssue = error.Phrase;
+            NameError.Text = language[error.Phrase];
+            NameError.Visibility = Visibility.Visible;
+            ProfileName.Focus(FocusState.Programmatic);
+            NameError.StartBringIntoView();
+        }
         catch (Exception error)
         {
             ShowError(Phrase.Profiles, error);
@@ -575,6 +710,8 @@ public sealed partial class MainWindow : Window
         var snapshot = ProfileCatalog.Snapshot(info, zoneSettings.Values, SelectedZone);
         var updated = new SortedDictionary<string, SavedProfile>(profiles, profiles.Comparer) { [name] = snapshot };
         SaveProfiles(updated);
+        drafts.Remove(name);
+        if (deleted is not null && SameProfile(deleted.Name, name)) deleted = null;
         SetActiveProfile(name);
         SetStatus(Phrase.Saved, name, InfoBarSeverity.Success);
     }
@@ -592,8 +729,11 @@ public sealed partial class MainWindow : Window
         {
             if (Profiles.SelectedItem is not string name || !profiles.ContainsKey(name)) return;
             var updated = new SortedDictionary<string, SavedProfile>(profiles, profiles.Comparer);
+            var entry = new DeletedProfile(name, profiles[name], SameProfile(lighting.StartupProfile, name));
             updated.Remove(name);
             SaveProfiles(updated);
+            deleted = entry;
+            editorName = null;
             lighting = lighting with
             {
                 ActiveProfile = SameProfile(lighting.ActiveProfile, name) ? null : lighting.ActiveProfile,
@@ -635,6 +775,7 @@ public sealed partial class MainWindow : Window
         Profiles.SelectedItem = CanonicalProfileName(lighting.ActiveProfile);
         RefreshStartupProfiles();
         ready = wasReady;
+        RefreshProfileState();
     }
 
     private void RefreshStartupProfiles()
@@ -658,6 +799,7 @@ public sealed partial class MainWindow : Window
         if (name is null || !profiles.TryGetValue(name, out SavedProfile? profile)) return null;
         bool wasReady = ready;
         ready = false;
+        editorName = name;
         Profiles.SelectedItem = name;
         LoadProfileEditor(profile);
         ready = wasReady;
@@ -676,11 +818,13 @@ public sealed partial class MainWindow : Window
 
     private void SetActiveProfile(string name)
     {
+        editorName = name;
         lighting = lighting with { ActiveProfile = name };
         bool wasReady = ready;
         ready = false;
         Profiles.SelectedItem = CanonicalProfileName(name);
         ready = wasReady;
+        RefreshProfileState();
         SaveLighting();
     }
 
@@ -688,6 +832,8 @@ public sealed partial class MainWindow : Window
     {
         if (ProfileActions is not null) ProfileActions.IsEnabled = Profiles.SelectedItem is string;
         if (!ready || Profiles.SelectedItem is not string name || !profiles.TryGetValue(name, out SavedProfile? profile)) return;
+        if (info is not null && changedZones > 0 && editorName is string previous)
+            drafts[previous] = ProfileCatalog.Snapshot(info, zoneSettings.Values, SelectedZone);
         SetActiveProfile(name);
         LoadProfileEditor(profile);
         ApplyProfile(profile);
@@ -702,13 +848,13 @@ public sealed partial class MainWindow : Window
         LoadEditor(selected);
     }
 
-    private void ApplyProfile(SavedProfile profile, bool automatic = false)
+    private void ApplyProfile(SavedProfile profile, bool automatic = false, bool force = false)
     {
-        if (info is null) return;
+        if (info is null || (!info.CanControl(0) && !info.CanControl(1))) return;
         foreach (LightingProfile zone in ProfileCatalog.Snapshot(info, profile.Zones, profile.SelectedChannel).Zones)
         {
             zoneSettings[zone.Channel] = zone;
-            Enqueue(zone, automatic);
+            Enqueue(zone, automatic, force);
         }
     }
 
@@ -722,6 +868,7 @@ public sealed partial class MainWindow : Window
         Picker.Color = Windows.UI.Color.FromArgb(255, profile.Red, profile.Green, profile.Blue);
         Brightness.Value = profile.Brightness;
         LedCount.Value = profile.Count;
+        UpdateHints();
         ready = wasReady;
     }
 

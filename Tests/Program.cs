@@ -81,3 +81,8 @@ Expect(ProfileCatalog.Read(System.Text.Json.JsonSerializer.Serialize(new Diction
     { ["bad"] = duplicate }), []).Count == 0, "Reject duplicate zone IDs");
 Expect(!ReferenceEquals(ProfileCatalog.Snapshot(info, [argb, board], 0).Zones, full.Zones), "Snapshots independent");
 Console.WriteLine("Multi-zone profile migration and roundtrip tests passed.");
+
+Expect(ProfileCatalog.ChangedZones(info, full, full.Zones.AsEnumerable().Reverse()) == 0, "Zone order is irrelevant");
+Expect(ProfileCatalog.ChangedZones(info, full, [argb with { Count = 32 }, board with { ModeIndex = 2 }]) == 2,
+    "LED count and mode edits are tracked independently");
+Expect(ProfileCatalog.ChangedZones(info, full, [null!, argb, board]) == 0, "Null entries in lighting state are ignored");

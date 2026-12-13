@@ -45,9 +45,16 @@ public static class ProfileCatalog
         return result;
     }
 
+    public static int ChangedZones(ControllerInfo info, SavedProfile saved, IEnumerable<LightingProfile> current)
+    {
+        var baseline = Snapshot(info, saved.Zones, saved.SelectedChannel);
+        var draft = Snapshot(info, current, saved.SelectedChannel);
+        return draft.Zones.Except(baseline.Zones).Count();
+    }
+
     public static SavedProfile Snapshot(ControllerInfo controller, IEnumerable<LightingProfile> zones, int selectedChannel)
     {
-        var settings = zones.Where(zone => zone.IsValid)
+        var settings = zones.Where(zone => zone?.IsValid == true)
             .GroupBy(zone => zone.Channel).ToDictionary(group => group.Key, group => group.Last());
         var complete = new List<LightingProfile>();
         for (int channel = 0; channel <= 4; channel++)
